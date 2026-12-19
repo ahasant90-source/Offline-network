@@ -1,4 +1,4 @@
-
+```yaml
 name: Build Android APK
 
 on:
@@ -8,9 +8,13 @@ on:
       - '**.zip'
       - '.github/workflows/build-apk.yml'
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     steps:
       - name: Checkout
@@ -32,8 +36,7 @@ jobs:
           ZIP_FILE=$(find . -type f -iname "*.zip" ! -path "./.git/*" | head -n 1)
 
           if [ -z "$ZIP_FILE" ]; then
-            echo "ERROR: No ZIP file found in repository"
-            find . -maxdepth 3 -type f
+            echo "ERROR: No ZIP file found"
             exit 1
           fi
 
@@ -47,16 +50,32 @@ jobs:
 
           if [ -z "$SETTINGS" ]; then
             echo "ERROR: settings.gradle not found"
-            find extracted -maxdepth 5 -type f
             exit 1
           fi
 
           PROJECT_DIR=$(dirname "$SETTINGS")
-          echo "PROJECT_DIR=$PROJECT_DIR" >> $GITHUB_ENV
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
           echo "Project: $PROJECT_DIR"
 
-      - name: Build APK
-        run: gradle -p "$PROJECT_DIR" assembleDebug
+      - name: Build APK with retries
+        run: |
+          for attempt in 1 2 3 4; do
+            echo "Build attempt $attempt of 4"
+
+            if gradle -p "$PROJECT_DIR" assembleDebug --no-daemon; then
+              echo "BUILD SUCCESSFUL"
+              exit 0
+            fi
+
+            if [ "$attempt" -lt 4 ]; then
+              WAIT=$((attempt * 45))
+              echo "Build failed. Waiting ${WAIT} seconds..."
+              sleep "$WAIT"
+            fi
+          done
+
+          echo "ERROR: Build failed after 4 attempts"
+          exit 1
 
       - name: Find APK
         run: |
@@ -67,10 +86,12 @@ jobs:
             exit 1
           fi
 
-          echo "APK_PATH=$APK" >> $GITHUB_ENV
+          echo "APK_PATH=$APK" >> "$GITHUB_ENV"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: NetworkSmart-APK
           path: ${{ env.APK_PATH }}
+          if-no-files-found: error
+```
